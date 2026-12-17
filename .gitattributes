@@ -1,0 +1,7 @@
+* text=auto eol=lf
+data/*.txt -text whitespace=cr-at-eol
+data/*.csv -text
+*.npz binary
+*.png binary
+*.pdf binary
+*.ipynb text eol=lf

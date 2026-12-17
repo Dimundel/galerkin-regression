@@ -1,0 +1,873 @@
+% Compile twice with pdfLaTeX. The tables are generated from the saved results.
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=27mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext}
+\usepackage{amsmath,amsthm,mathtools,newtxmath}
+% Preserve matrix brackets and time derivatives in text copied from the PDF.
+\ifdefined\pdfglyphtounicode
+  \pdfglyphtounicode{bracketleftbigg}{005B}
+  \pdfglyphtounicode{bracketrightbigg}{005D}
+  \pdfglyphtounicode{dotacc}{0307}
+\fi
+\usepackage{microtype,graphicx,booktabs,tabularx}
+\usepackage[font=small,labelfont=bf,labelsep=period,skip=5pt]{caption}
+\usepackage[unicode,hidelinks,bookmarksnumbered,pdfencoding=auto]{hyperref}
+\hypersetup{
+  pdftitle={Recovering heat equations from sensors with unknown offsets},
+  pdfauthor={D. Vasilenko},
+  pdfsubject={Galerkin discretization and sparse regression}}
+\graphicspath{{figures/}{../figures/}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newtheorem{prop}{Proposition}
+\newcommand{\doi}[2]{\href{https://doi.org/#1}{#2}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\fnorm}[1]{\norm{#1}_{\mathrm F}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\R}{\mathbb R}
+\newcommand{\temp}{\,^{\circ}\mathrm C}
+\newcommand{\diffunit}{\,\mathrm{mm^2\,s^{-1}}}
+\newcommand{\showplot}[4][1]{%
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=#1\linewidth]{#2.pdf}
+    \caption{#3}\label{#4}
+  \end{figure}}
+\newenvironment{tbl}[2]{%
+  \begin{table}[!htbp]\centering
+    \caption{#1}\label{#2}
+    \small\setlength{\tabcolsep}{4.5pt}\renewcommand{\arraystretch}{1.1}}%
+  {\end{table}}
+% The primitive input command permits rows containing alignment tabs.
+\makeatletter\let\inputrows\@@input\makeatother
+\setlength{\emergencystretch}{1.2em}
+\linespread{1.05}
+\raggedbottom
+
+\title{Recovering heat equations from sensors with unknown offsets}
+\author{D. Vasilenko}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A constant offset in a thermocouple reading cancels under time differentiation but changes
+the spatial differences used to estimate thermal diffusivity.
+We derive the contribution of independent offsets to the expected squared residual of a
+weak regression. For spatial operators linear in the readings, a single orthogonal
+projection makes the regression invariant to arbitrary fixed offsets at individual sensors.
+We evaluate the correction on 256 pairs of analytic solutions of four heat equations.
+With independent noise and fixed offsets of standard deviations 1\% and 5\% of the root
+mean square temperature, respectively, projection increased exact support recovery
+from 106 to 256 pairs and reduced the median relative error on the second trajectory
+from 19.06\% to 2.26\%. Without offsets, the error increased from 1.97\% to 2.26\%.
+On three measured rods, replacing the linear transport law by a two-layer network
+reduced the interior temperature error on aluminum and increased it on brass and copper.
+\end{abstract}
+
+\section{Introduction}
+
+For three thermocouples spaced $h$ apart, an offset $b$ in the middle reading changes
+the centered approximation of $T_{xx}$ by $-2b/h^2$. The approximation of $T_t$ is
+unchanged. In a regression of $T_t$ on $T_{xx}$ the bias therefore enters the predictor,
+and its effect on that predictor grows as the grid is refined.
+
+Sparse identification of nonlinear dynamics (SINDy) estimates coefficients in a prescribed
+library~\cite{sindy,pde}. The regression is linear in the coefficients even for nonlinear
+features of the state. Weak SINDy replaces pointwise derivatives by integrals against
+test functions~\cite{weak,weakpde}. We combine the temporal tests of Messenger and
+Bortz~\cite{weak} with a spatial Galerkin discretization. For every linear spatial
+feature, fixed offsets enter the resulting equations along a single known direction in time.
+Projection eliminates both the offsets and the signal component in that direction.
+
+At prescribed states, the projection of one feature onto the others determines when
+disabling a term gives a more precise coefficient estimate than repeating the measurement. We test this criterion on 44 scalar laws.
+For four heat equations from this collection we construct the features from noisy
+measurements and quantify the cost of eliminating offsets. We then compare two
+transport laws on measured rods under new boundary conditions.
+Table~\ref{tab:alternatives} summarizes the methods.
+Appendix~\ref{sec:replication} checks the temporal algorithm on two reference oscillators.
+
+\begin{tbl}{Alternative approaches, their advantages and limitations.}{tab:alternatives}
+\begin{tabularx}{\linewidth}{@{}P{.246\linewidth}YY@{}}
+\toprule
+Approach & Advantage & Limitation\\
+\midrule
+Least squares~\cite{strang} & Explicit variance at fixed design & Keeps all candidate terms\\
+Thresholded ridge~\cite{ridge} & Regularizes correlated predictors & Requires a selection threshold\\
+Lasso~\cite{lasso} & Convex sparse estimation & Can exchange correlated terms\\
+Sequential thresholding~\cite{sindy} & Refits after each deletion & Cannot restore a discarded term\\
+\addlinespace
+Central differences & Uses only adjacent time points & Amplifies measurement noise\\
+Local cubic fit~\cite{sg} & Smooths before differentiation & Can attenuate short transients\\
+Window integral & Avoids time differentiation & Uses noisy window endpoints\\
+Weak regression~\cite{weak,weakpde} & Averages over overlapping windows & Weights omit predictor errors\\
+Projected regression & Eliminates specified sensor trends & Removes signal in the same span\\
+\addlinespace
+Linear diffusion & Estimates one diffusivity & Assumes a constant transport slope\\
+Neural transport~\cite{ma} & Allows the slope to vary & Saturates at large gradients\\
+\bottomrule
+\end{tabularx}
+\end{tbl}
+\clearpage
+\section{Coefficient estimation under controlled deletion}\label{sec:local}
+
+Let $X\in\R^{n\times p}$ have entries $X_{ij}=f_j(z_i)$ for prescribed states $z_i$ and
+candidate functions $f_j$. In the model $y=X\beta+\varepsilon$ the active terms have
+indices $\mathcal S=\{j:\beta_j\ne0\}$. For example, a damped pendulum with angle
+$\theta$, angular velocity $v$, natural frequency $\omega_0$ and damping rate $\gamma$
+satisfies
+\[
+  \dot\theta=v,\qquad \dot v=-\omega_0^2\sin\theta-\gamma v .
+\]
+In the library $(\theta,\sin\theta,v,v|v|,\theta^3)$ the support of the acceleration is
+$\{2,3\}$. Over a short arc, a linear combination of $\theta$ and $\theta^3$ approximates
+$\sin\theta$ closely. A small prediction error can therefore coexist with an incorrect support.
+
+After a permutation of the columns, write $X=[a,B]$ and $\beta=(b,c^\top)^\top$.
+At the same $n$ states, we either repeat the measurement ($R$) or suppress the term
+$ab$ in the second measurement ($C$). Both designs share the coefficient vector
+and the other columns,
+\[
+ X_R=\begin{bmatrix}a&B\\a&B\end{bmatrix},\qquad
+ X_C=\begin{bmatrix}a&B\\0&B\end{bmatrix},\qquad
+ y_s=X_s\beta+\varepsilon_s,\quad s\in\{R,C\}.
+\]
+
+\begin{prop}\label{prop:variance}
+Suppose $X$ has full column rank and, conditional on $X$, each $\varepsilon_s$ has
+mean zero and covariance $\sigma^2 I_{2n}$ with $\sigma>0$. Let $p_a$ be the orthogonal
+projection of $a$ onto $\operatorname{col}B$ and set $q=\norm{p_a}^2/\norm{a}^2$.
+For $s\in\{R,C\}$ let $\hat b_s$ be the first component of the ordinary least-squares
+estimate $\hat\beta_s=(X_s^\top X_s)^{-1}X_s^\top y_s$. Then
+\begin{equation}
+ \frac{\Var(\hat b_C\mid X)}{\Var(\hat b_R\mid X)}
+ =\frac{2(1-q)}{1-q/2}<1\quad\Longleftrightarrow\quad q>2/3.
+ \label{eq:q}
+\end{equation}
+\end{prop}
+\begin{proof}
+The remaining columns of either design span the pairs $(z,z)$ with $z\in\operatorname{col}B$.
+For $(a,0)$ the closest pair minimizes $\norm{a-z}^2+\norm{z}^2$, so $z=p_a/2$.
+For $(a,a)$ the minimizer is $p_a$. The residuals $r_C$ and $r_R$ of the first column
+thus have squared norms $\norm{a}^2(1-q/2)$ and $2\norm{a}^2(1-q)$, respectively.
+Partial regression~\cite{fwl} gives
+$\hat b_s-b=r_s^\top\varepsilon_s/\norm{r_s}^2$, with conditional variance
+$\sigma^2/\norm{r_s}^2$. Taking the ratio proves~\eqref{eq:q}.
+\end{proof}
+
+Deletion sacrifices one observation of the selected term at every state.
+If $a$ is orthogonal to the other columns, its coefficient variance doubles.
+As $q$ approaches one, the repeated design loses the ability to distinguish $a$ from
+the other columns. Deletion preserves this distinction across the two measurements.
+
+For each of 44 laws we generate ten trials of 128 states, using 96 pairs for estimation
+and 32 for evaluation. Each error is Gaussian with standard deviation
+$0.06\,\mathrm{RMS}(X\beta)$ computed on the 128 original states. The two measurements
+have independent errors. We use the same draws in both designs. Uniform sampling
+among the candidate columns selects an active term in 174 of the 440 trials.
+
+\showplot{selection}{Variance of $\hat b_C$ relative to the theoretical variance of
+$\hat b_R$ (left) and exact support counts (right). Each point on the left uses
+256 additional noise draws at a fixed design. The curve is~\eqref{eq:q}.}{fig:selection}
+
+For the 214 trials with $q\le 2/3$, the mean theoretical and empirical ratios
+in Figure~\ref{fig:selection} are 1.832 and 1.820. For the other 226 trials they are
+0.308 and 0.312. The threshold concerns a single unpenalized coefficient.
+It gives no ordering of the support selection methods.
+\clearpage
+\subsection{Support recovery and prediction after deletion}\label{sec:selection}
+
+The 44 laws comprise constitutive relations and scalar components of balance equations
+from 11 projects (Appendix~\ref{sec:catalogue}). Each trial has its own design and
+coefficients. Following the controlled comparisons in~\cite{katrutsa}, we evaluate
+support selection on correlated features. All 440 noiseless designs have full numerical
+column rank at relative tolerance $10^{-10}$. The largest relative prediction error of
+least squares on the noiseless test states is $1.77\times10^{-13}$.
+
+We divide each predictor and the response by their respective root mean square (RMS)
+values on the first training block. We fit without an intercept. For $m=192$ scaled
+observations the squared loss is $\norm{y-Xw}^2/(2m)$. Ridge adds
+$10^{-3}\norm{w}^2/2$ and retains $|w_j|\ge\tau$. The lasso adds $\lambda\norm{w}_1$.
+Sequentially thresholded least squares (STLSQ) alternates least squares and removal
+of terms with $|w_j|<\tau$ until the support stabilizes. We refit each selected support
+by unpenalized least squares.
+
+On six validation trials per law, we maximize the number of exact supports across both
+designs, breaking ties in favor of the smaller parameter. This gives $\tau=0.03$ for
+both thresholding methods and $\lambda=0.03304$ for the lasso.
+
+\begin{tbl}{Exact supports in 440 trials. Gains and losses count changes in correctness from
+repetition ($R$) to deletion ($C$). Errors are medians after deletion at held-out states,
+relative to the original response norm.}{tab:selection}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+&\multicolumn{4}{c}{Exact support, 440 trials}&\multicolumn{2}{c}{Error (\%)}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Method & $R$ & $C$ & Gains & Losses & $R$ & $C$\\
+\midrule
+\inputrows tables/selection.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+The lasso recovered the most supports under repetition and STLSQ recovered the most
+under deletion (Table~\ref{tab:selection}). Full least squares retains every column,
+including at least one inactive term in each library. For STLSQ, changing the training design
+from $R$ to $C$ reduced mean error after deletion from 71.58\% to 0.78\%.
+Excluding the 70 hyperelastic trials gave 1.28\% and 0.69\%, respectively.
+
+\showplot[.95]{pendulum}{A pendulum released at $\theta(0)=1.5$ rad and $v(0)=0$.
+In this trial ($q=0.9972$), selected after inspection, the training deletion removed
+$\sin\theta$. In panel B the exact reduced trajectory is constant. The fitted polynomial
+terms can still accelerate the pendulum.}{fig:pendulum}
+
+Across ten pendulum trials the angular root mean squared error (RMSE) of STLSQ
+on $(0,4]$ s was $0.00888$ rad for repetition and $0.00932$ rad for deletion.
+Removing $\sin\theta$ at integration increased the errors to $0.466$ and $0.365$ rad,
+respectively. The training deletion targeted this term in three trials
+(Figure~\ref{fig:pendulum}). The simulator specifies which mechanism changes.
+These comparisons alone cannot identify a causal graph~\cite{pearl}.
+
+The four heat equations from project~9 (Rubtsov) use the library $(\Delta T,T,s,T^2,T_x,T_y)$.
+Restricting the field to a rod gives $\Delta T=T_{xx}$ and $T_y=0$. We omit the
+inactive $T^2$ term because the offset correction requires linear dependence on the
+readings. We retain $T_x$ as an inactive candidate. In the following experiments the
+temperatures and recorded source determine both sides of the regression.
+\clearpage
+\section{Galerkin discretization of the heat equation}\label{sec:galerkin}
+
+Let $T(x,t)$ denote the temperature on $0<x<L$, with prescribed values at both ends.
+For a recorded source $s(x,t)$ we consider
+\begin{equation}
+  T_t=\partial_x F(T_x)-\kappa T+\eta s+cT_x,\qquad F(g)=\alpha g .
+  \label{eq:pde}
+\end{equation}
+Here $\alpha>0$ is the thermal diffusivity, $\kappa\ge0$ the heat loss rate, $\eta$ the
+source coefficient and $c$ the coefficient of a first derivative. For $\kappa>0$ we
+measure temperature relative to a fixed equilibrium. The four reference equations have
+$c=0$ and allow the loss and source terms to be present or absent independently.
+
+\subsection{Spatial test functions}
+
+For $T\in H^1(0,L)$, $T_t\in H^{-1}(0,L)$ and $s\in L^2(0,L)$ at almost every
+time, integration by parts in space gives the weak form of~\eqref{eq:pde},
+\[
+  \langle T_t,v\rangle
+  =-\int_0^L F(T_x)v'\,dx+\int_0^L(-\kappa T+\eta s+cT_x)v\,dx ,
+  \qquad v\in H^1_0(0,L).
+\]
+The boundary term vanishes because $v$ has zero trace at both ends.
+For $m$ sensors at $x_i=ih$, $h=L/(m-1)$, index the interior by $I=\{1,\ldots,m-2\}$.
+Define $\phi_i(x)=(1-|x-x_i|/h)_+$ and $T_h(x,t)=\sum_{i=0}^{m-1}u_i(t)\phi_i(x)$.
+The endpoint coefficients are prescribed. The unknown part of $T_h$ and the test
+functions belong to $V_h=\operatorname{span}\{\phi_i:i\in I\}$.
+
+\showplot[.8]{hat}{Temperature along the aluminum rod at 560 s and the test function for
+channel 4. With zero-based indexing, $\phi_3$ peaks at $x_3=3.81$ cm.
+Only the two shaded intervals contribute to the balance at this node.}{fig:hat}
+
+Set $g_i=(u_{i+1}-u_i)/h$ and $\bar u_i=(u_{i-1}+4u_i+u_{i+1})/6$.
+Interpolate the source in the same basis and define $\bar s_i$ analogously.
+The nonzero entries of the mass row $(\int_0^L\phi_i\phi_j\,dx)_j$ are $h(1,4,1)/6$.
+The derivative $\phi_i'$ equals $1/h$ on the left interval and $-1/h$ on the right.
+Testing with $\phi_i$ and dividing by $h$ gives
+\begin{equation}
+  \dot{\bar u}_i=\frac{F(g_i)-F(g_{i-1})}{h}-\kappa\bar u_i
+  +\eta\bar s_i+c\frac{u_{i+1}-u_{i-1}}{2h},\qquad i\in I.
+  \label{eq:node}
+\end{equation}
+For $F(g)=\alpha g$, the coefficient of $\alpha$ in this equation at node 3
+of Figure~\ref{fig:hat} is
+\[
+  \frac{g_3-g_2}{h}=\frac{u_2-2u_3+u_4}{h^2}
+  =\frac{14.5-2\cdot15.0+15.8}{0.0127^2}
+  \simeq 1{,}860\,\mathrm{K\,m^{-2}}.
+\]
+
+\paragraph{Galerkin and least-squares projections.}
+For a continuous, symmetric, coercive bilinear form $a$ on a real Hilbert space,
+the exact and Galerkin solutions satisfy
+$a(u,v_h)=a(u_h,v_h)$ for all $v_h\in V_h$. Hence $a(u-u_h,v_h)=0$ and $u_h$
+is the energy projection of $u$ onto $V_h$~\cite{strang}. In regression, $X^\top(y-X\hat\beta)=0$ gives
+the Euclidean projection onto $\operatorname{col}X$. Minimizing a squared strong residual
+$\norm{\mathcal L u_h-f}^2$ for a linear operator $\mathcal L$ tests the residual
+against $\mathcal L V_h$. For $\mathcal L=\operatorname{diag}(1,2)$, $f=(1,0)^\top$ and $u_h=b(1,1)^\top$,
+testing against $(1,1)^\top$ gives $b=1/3$, whereas testing against $(1,2)^\top$
+gives $b=1/5$. In~\eqref{eq:node} Galerkin specifies the discrete balance.
+Least squares estimates its coefficients from the observed balances.
+\clearpage
+\subsection{Temporal test functions and regression}\label{sec:weak}
+
+Let $U\in\R^{N\times m}$ contain the readings, with one row per time point.
+For a test function $\psi_k$ that vanishes at both ends of a time window,
+$\int\psi_k\dot{\bar u}_i\,dt=-\int\psi_k'\bar u_i\,dt$.
+On a uniform grid with step $\Delta t$, define $V^0,D^0\in\R^{K\times N}$ by
+\[
+ V^0_{kn}=\Delta t\,\psi_k(t_n),\qquad D^0_{kn}=-\Delta t\,\psi_k'(t_n),
+ \qquad \psi_k(t)=(1-((t-t_k^*)/w)^2)_+^p .
+\]
+The $K$ windows have centers $t_k^*$, common half-width $w$ and exponent $p\ge2$.
+The unweighted regression uses $(V,D)=(V^0,D^0)$. For generalized least squares
+(GLS) we use the covariance approximation of Weak SINDy~\cite{weak}.
+If $D^0$ has full row rank, let $C$ be the lower triangular Cholesky factor in
+\[
+ CC^\top=D^0(D^0)^\top,\qquad (V,D)=(C^{-1}V^0,C^{-1}D^0).
+\]
+This choice makes $DD^\top=I_K$. It whitens the derivative contribution of temporally
+white noise at a single site. The full residual also contains errors in the predictors
+and correlations across sites~\cite{wendy}.
+
+Let $B,L_j\in\R^{m\times(m-2)}$ map each row of $U$ to the nodal means and the
+$j$th spatial feature, respectively. Fixed inputs are $H_j\in\R^{N\times(m-2)}$.
+For $\beta=(\alpha,\kappa,\eta,c)^\top$ the four terms in~\eqref{eq:node} give
+\begin{equation}
+ Y=DUB,\qquad X_j=V(UL_j+H_j),\qquad R(\beta)=Y-\sum_{j=1}^4\beta_j X_j .
+ \label{eq:regression}
+\end{equation}
+For a row $u$ of $U$, the temperature terms are
+\[
+  (uL_1)_i=\frac{u_{i-1}-2u_i+u_{i+1}}{h^2},\qquad
+  (uL_2)_i=-\bar u_i,\qquad
+  (uL_4)_i=\frac{u_{i+1}-u_{i-1}}{2h}.
+\]
+The source has $L_3=0$ and $(H_3)_{ni}=\bar s_i(t_n)$. All other $H_j$ vanish.
+Each $X_j$ and $Y$ has size $K\times(m-2)$. Stacking their entries yields four
+predictors and one response indexed by window and interior node.
+
+\section{Regression with unknown sensor offsets}\label{sec:offset}
+
+\begin{prop}\label{prop:offset}
+Let $\one\in\R^N$ be the vector of ones. Suppose $D\one=0$ and $d=V\one\ne0$.
+Set $P=I_K-dd^\top/(d^\top d)$. For every $\delta\in\R^m$, replacing $U$ by
+$U+\one\delta^\top$ leaves $PY$ and every $PX_j$ unchanged. For any fixed
+$G\in\R^{(m-2)\times r}$ and any $\beta\in\R^4$,
+\begin{equation}
+ \fnorm{PR(\beta)G}^2
+  =\min_{z\in\R^r}\fnorm{R(\beta)G-dz^\top}^2 .
+ \label{eq:profile}
+\end{equation}
+\end{prop}
+\begin{proof}
+The changes in $Y$ and $X_j$ are $(D\one)\delta^\top B=0$ and $d\delta^\top L_j$.
+Since $Pd=0$, the projected arrays are invariant. The minimizing row in~\eqref{eq:profile}
+is $z^\top=d^\top R(\beta)G/(d^\top d)$. Substitution gives the identity.
+\end{proof}
+
+Equation~\eqref{eq:profile} eliminates one nuisance coefficient per output column.
+Any deterministic estimate computed solely from the projected arrays inherits the
+invariance. This includes scaling the columns after projection. If $d$ is constant,
+$P$ simply subtracts the time mean separately at each node.
+
+\paragraph{Expected loss without projection.}
+Fix the original data and write $L_\beta=\sum_j\beta_jL_j$. For independent added
+offsets of mean zero and covariance $\sigma_b^2 I_m$, the residual becomes
+$R_\delta=R-d\delta^\top L_\beta$. The cross term has zero expectation. Using
+$\mathbb E_\delta\norm{\delta^\top L_\beta G}^2=\sigma_b^2\fnorm{L_\beta G}^2$ gives
+\begin{equation}
+ \mathbb E_\delta\fnorm{R_\delta G}^2
+ =\fnorm{RG}^2+\sigma_b^2\norm{d}^2\fnorm{L_\beta G}^2 .
+ \label{eq:cost}
+\end{equation}
+With a single diffusion predictor $X_1G\ne0$, let $\hat\alpha_0$ minimize the original
+loss. The minimizer after averaging over offsets is
+\[
+  \arg\min_{\alpha\in\R}\mathbb E_\delta\fnorm{R_\delta(\alpha)G}^2
+  =\frac{\hat\alpha_0}{1+\rho_b},
+  \qquad
+  \rho_b=\frac{\sigma_b^2\norm{d}^2\fnorm{L_1G}^2}{\fnorm{X_1G}^2}.
+\]
+Minimizing the expected loss need not yield $\mathbb E_\delta\hat\alpha(\delta)$,
+the mean of the estimates from individual shifted records.
+\clearpage
+\subsection{Identifiability and time-dependent errors}\label{sec:drift}
+
+Suppose the measurement error has the form $HB_0$, where the columns of
+$H\in\R^{N\times r}$ are known time profiles and $B_0\in\R^{r\times m}$ contains
+unknown channel coefficients. The perturbations of $Y$ and $X_j$ in~\eqref{eq:regression}
+are $DHB_0B$ and $VHB_0L_j$, respectively. Projecting onto the orthogonal complement
+of $\operatorname{col}[VH,DH]$ eliminates both perturbations.
+
+For affine drift, write $t=(t_0,\ldots,t_{N-1})^\top$ for the sampling times and take
+$H=[\one,t-\bar t\one]$, where $\bar t$ is their mean. With translated symmetric
+windows on a uniform grid, $D^0\one=0$ and $D^0t$ is proportional to $V^0\one$.
+Indeed, all rows of $D^0$ have the same first moment, and all rows of $V^0$ have the
+same positive mass. The ratios $(V^0t)_k/(V^0\one)_k$ are the window centers.
+Thus two distinct centers suffice for $\operatorname{rank}[VH,DH]=2$.
+The common invertible whitening transform preserves this rank.
+
+A unique unpenalized estimate requires full column rank of the projected design.
+For example, the constant projection eliminates the entire contribution of a stationary
+temperature profile. Even for a time-varying field, diffusion and loss are proportional
+on a single sine mode. In the unforced problem one needs several modes to distinguish
+these two rates.
+
+\paragraph{Spatial weighting.}
+Let $A=\operatorname{tridiag}(-1,2,-1)$ on the $m-2$ interior nodes.
+We also consider $G=A^{-1}$. Write $\ell$ for the straight line through the measured
+endpoints at each time and $U_I,\ell_I$ for the interior values. Since the second
+difference of $\ell$ vanishes, the diffusion predictor satisfies
+\[
+  X_1=-h^{-2}V(U_I-\ell_I)A,\qquad X_1G=-h^{-2}V(U_I-\ell_I).
+\]
+Right multiplication by $G$ attenuates high spatial frequencies relative to low
+ones. As $G$ is invertible, this weighting alone cannot eliminate a nonzero offset
+contribution.
+
+\section{Experiments with analytic solutions}\label{sec:sim}
+
+We solve~\eqref{eq:pde} on $[0,1]\times[0,4]$ with zero boundary values and $c=0$.
+Let $a_k$ and $b_k\cos(\omega_k t)$ be the sine coefficients of the initial profile
+and source, respectively. For $\omega_k=k\pi/2$ and $r_k=\alpha(k\pi)^2+\kappa$,
+the modal equations $\dot z_k+r_k z_k=\eta b_k\cos(\omega_k t)$ give
+\begin{equation}
+ \begin{split}
+ T(x,t)&=\sum_{k=1}^3 z_k(t)\sin(k\pi x),\\
+ z_k(t)&=a_k e^{-r_k t}
+   +\eta b_k\,\frac{r_k(\cos\omega_k t-e^{-r_k t})+\omega_k\sin\omega_k t}
+                     {r_k^2+\omega_k^2}.
+ \end{split}
+ \label{eq:exact}
+\end{equation}
+We draw $\alpha$ uniformly on $[0.014,0.08]$. The four equations combine
+$\eta\in\{0,1\}$ with either $\kappa=0$ or $\kappa$ uniform on $[0.3,1.2]$.
+Each $a_k$ and $b_k$ has an independent uniform magnitude on $[0.5,1.5]$ and
+an independent equiprobable sign. We observe the source even when $\eta=0$.
+A second draw of the amplitudes at fixed coefficients provides the test trajectory.
+
+\showplot[.95]{synthetic}{Forced diffusion with heat loss. The calibration measurements
+at the fourth sensor include independent noise and a fixed offset. The second trajectory
+has a different initial profile and forcing. The solid curves show the analytic
+solutions~\eqref{eq:exact}.}{fig:synthetic}
+\clearpage
+\subsection{Support recovery and prediction error}\label{sec:empirical}
+
+We sample eight equally spaced nodes at 401 times. Independent Gaussian noise affects
+every reading of the calibration trajectory. For the offset experiment we add an
+independent Gaussian draw per sensor and hold it fixed over time. For drift we multiply
+this draw by a centered linear ramp of unit RMS. All noise scales are relative to the
+RMS of the clean calibration field.
+
+Central differences use all 399 interior times. Local cubic fits~\cite{sg}, trapezoidal
+window integrals and polynomial tests ($p=4$) use 41 samples per window and a stride
+of ten intervals, giving 37 rows per node. We scale each predictor by its RMS and the
+response by the RMS of its projection onto the full library. This prevents derivative
+noise orthogonal to the library from setting the threshold. For each method we choose
+one STLSQ cutoff to maximize exact recovery on 96 validation pairs, 24 per equation.
+Validation covers clean data, both noise levels and fixed offsets. It excludes drift.
+
+The test set contains 64 pairs per equation. Given only the fitted coefficients,
+the second initial profile, zero boundary values and the new source, we integrate
+\eqref{eq:node} by Crank--Nicolson with time step $0.01$. We compare the computed
+field $\widehat U$ with the analytic solution $U$ in~\eqref{eq:exact} using
+$E=\fnorm{\widehat U-U}/\fnorm{U}$ on the 400 later interior profiles.
+
+\begin{tbl}{Exact support count $S$ out of 256 and median relative error $E$ in percent.
+Offsets and drift have scale 5\% in addition to the same 1\% independent noise.
+$P$ denotes temporal projection and $G$ spatial weighting.}{tab:fields}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrrr@{}}
+\toprule
+&&\multicolumn{2}{c}{1\% noise}&\multicolumn{2}{c}{5\% noise}&\multicolumn{2}{c}{Offsets}&\multicolumn{2}{c}{Drift}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(l){9-10}
+Method & $\tau$ & $S$ & $E$ & $S$ & $E$ & $S$ & $E$ & $S$ & $E$ \\
+\midrule
+\inputrows tables/fields.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+\showplot{highlights}{Support recovery and prediction error as the offset standard
+deviation increases. The trajectories, independent noise, standardized offsets and
+thresholds are fixed. Proposition~\ref{prop:offset} accounts for the two horizontal
+curves. The dotted lines mark the setting in Table~\ref{tab:fields}.}{fig:main}
+
+At 5\% offsets, projection increased the recovery rate of weak GLS by 58.59 percentage
+points and reduced the median relative error by 16.80 points (Figure~\ref{fig:main}).
+The paired 95\% percentile intervals for the changes were $[53.52,63.67]$ and
+$[-19.69,-14.11]$ points, respectively, from 5,000 bootstrap samples stratified by
+equation. These intervals describe simulation variability conditional on the four
+generators. At a common cutoff of $0.15$ the support counts remained 106 and 256.
+\clearpage
+\subsection{Weighting, drift and spatial resolution}\label{sec:controls}
+
+At 5\% independent noise the median relative error was 1.89\% for weak GLS and 3.92\%
+for central differences (Table~\ref{tab:fields}). Under fixed offsets, weak GLS omitted
+diffusion in 47 cases. Its median relative error in $\alpha$ was 56.52\% and the 90th
+percentile of $E$ was 68.24\%. Projection reduced these values to 10.38\% and 3.95\%.
+Combining $P$ and $G$ gave the lowest median $E$ under offsets (1.85\%) but omitted
+diffusion in two cases. All computed trajectories enter these scores.
+
+We evaluated $\rho_b$ in~\eqref{eq:cost} at the 5\% offset scale on each calibration
+record with 1\% independent noise. For $G=I$ the median was 0.057 for unweighted
+weak regression and 0.328 for weak GLS. Applying the spatial inverse after whitening
+reduced the median to 0.008. This ratio describes the diffusion predictor alone.
+Selection in the full library also depends on the other three columns.
+
+For equal window masses, we subtracted the time mean at each node and kept the
+original cutoffs. With offsets, centering the finite-difference equations recovered
+256 supports at a median $E$ of 3.00\%. Centering the unweighted weak equations
+recovered 251 at 2.79\%. Both procedures are invariant to constant offsets.
+
+\paragraph{Linear drift.}
+Under drift the constant projection reduced the number of exact supports from 180
+to 148. This result motivated a separate test of the affine correction in
+Section~\ref{sec:drift}. We generated 256 new pairs and used the same cutoff
+$0.12$ for both projections.
+
+\begin{tbl}{Independent trials with new coefficients, initial conditions and forcing.
+Each pair of columns reports $S$ and median $E$ in percent as in Table~\ref{tab:fields}.
+The affine projection removes both constant and linear trends.}{tab:drift}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{1\% noise}&\multicolumn{2}{c}{With offsets}&\multicolumn{2}{c}{With drift}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Correction & $S$ & $E$ & $S$ & $E$ & $S$ & $E$\\
+\midrule
+\inputrows tables/drift.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+Relative to the constant projection, the affine projection recovered 114 more supports
+under drift (Table~\ref{tab:drift}). With independent noise alone, removing the second
+direction increased the median error from 2.21\% to 2.79\%.
+
+\paragraph{Spatial discretization.}
+For a single sine mode without forcing or loss, take diffusion as the only predictor.
+Let $z=k\pi h$, $1\le k\le m-2$. Nodal averaging multiplies the mode by
+$(2+\cos z)/3$ and the second difference by $-4\sin^2(z/2)/h^2$. Matching the exact
+time derivative in~\eqref{eq:node} gives an effective diffusivity $\alpha_h$ satisfying
+\[
+ \frac{\alpha_h}{\alpha}=\frac{z^2(2+\cos z)}{12\sin^2(z/2)}
+     =1-\frac{z^2}{12}+O(z^4)\qquad(z\to0).
+\]
+The three-mode experiment also includes temporal quadrature error. On the clean
+eight-node grid, weak GLS recovered all 256 supports with median
+$|\hat\alpha/\alpha-1|$ of 8.80\%. This error fell to 2.36\% on 15 nodes.
+
+\begin{tbl}{Grid refinement with noiseless calibration. The solver uses either the
+generating coefficients $\beta$ or the weak GLS estimate $\hat\beta$. Errors and
+the gap between solutions are medians in percent. We divide the Frobenius distance
+between solutions by the norm of the analytic field. Wins count pairs with $E(\hat\beta)<E(\beta)$.}{tab:mesh}
+\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}rrrrrr@{}}
+\toprule
+Nodes & Error in $\alpha$ & $E(\beta)$ & $E(\hat\beta)$ & Gap & Wins / 256\\
+\midrule
+\inputrows tables/mesh.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+On eight nodes the fitted coefficients gave the more accurate solution in 241 pairs
+(Table~\ref{tab:mesh}). Refinement reduced both errors and the gap between solutions.
+\clearpage
+\section{Linear and neural transport in metal rods}\label{sec:rods}
+
+Each material provides two temperature records. We estimate the transport law on one
+record and reconstruct the interior of the other from its initial temperature profile
+and two boundary histories. The first and last retained sensors define the domain.
+Since the records provide no independent measurements of heat production or loss,
+we fit $T_t=\partial_x F(T_x)$.
+
+The aluminum and brass experiments~\cite{asen} use eight thermocouples spaced 12.7 mm
+apart and sampled every 10 s. We calibrate at 26 V and evaluate at 28 V on aluminum
+and 29 V on brass. In the copper experiment~\cite{cu} the first interval is twice as long
+as the others. We retain probes 2--8 at 15 mm spacing, sampled every second.
+We calibrate without ventilation and evaluate with the fan on. The numbers of calibration
+and test profiles are $(168,268)$, $(495,494)$ and $(2000,2700)$, respectively.
+
+\subsection{Estimation of the constitutive law}
+
+For a temperature gradient $g$ in $\mathrm{K\,m^{-1}}$, the quantity $F(g)$ has units
+$\mathrm{K\,m\,s^{-1}}$. The physical heat flux is $-\rho c_p F(g)$, where $\rho$ is
+density and $c_p$ specific heat. We compare linear diffusion with a learned constitutive
+law~\cite{ma} in the same Galerkin equations,
+\begin{equation}
+ F_\alpha(g)=\alpha g,\qquad
+ F_\theta(g)=\alpha_{\rm ref}s_g\sum_{j=1}^4 b_j\tanh(a_jg/s_g),
+ \qquad a_j,b_j>0 .
+ \label{eq:network}
+\end{equation}
+The network has two bias-free layers of widths four and one. The eight weights $\theta=(a,b)$
+are shared across all segments and times. The calibration RMS gradient $s_g$ and a
+reference diffusivity $\alpha_{\rm ref}$~\cite{asen,beck} set the scales.
+The map is odd, with $F_\theta'(g)=\alpha_{\rm ref}\sum_j a_j b_j
+\operatorname{sech}^2(a_jg/s_g)>0$. Its slope decreases with $|g|$, excluding
+laws that steepen at larger gradients.
+
+For both models we use weak GLS with 120 s windows, a 30 s stride and $p=4$.
+Let $Q(F)_{ni}=[F(g_i(t_n))-F(g_{i-1}(t_n))]/h$. We minimize
+$\fnorm{P(Y-VQ(F))G}^2$ with $G=A^{-1}$. If $PX_1G\ne0$, the linear estimate is
+\[
+  \hat\alpha=\frac{\langle PX_1G,PYG\rangle_{\rm F}}{\fnorm{PX_1G}^2}.
+\]
+We fit the network by nonlinear least squares over log weights in $[-7,4]$,
+starting at $a=(0.2,0.5,1,2)$ and $b_j=0.25$.
+Proposition~\ref{prop:offset} applies to the linear fit.
+For the network, $F_\theta(g+\Delta)-F_\theta(g)$ generally depends on $g$.
+
+\subsection{Reconstruction in the second experiment}
+
+Let $M_{ij}=\int_0^L\phi_i\phi_j\,dx$ and $(Eu)_i=u_{i+1}-u_i$. For a time step
+$\Delta$ the backward Euler equations on the interior nodes are
+\begin{equation}
+  [M(u^{n+1}-u^n)+\Delta E^\top F(Eu^{n+1}/h)]_I=0 .
+ \label{eq:step}
+\end{equation}
+We interpolate the endpoints linearly in time and use steps of 2 s on aluminum and brass
+and 1 s on copper. For the network we use damped Newton iterations with interior Jacobian
+$M_{II}+(\Delta/h)E_I^\top\operatorname{diag}(F'(Eu^{n+1}/h))E_I$,
+where $E_I$ retains the interior columns. With the new endpoints fixed,
+\eqref{eq:step} is the stationarity condition for
+\[
+  \tfrac12(w-u^n)^\top M(w-u^n)
+  +\Delta h\sum_i\int_0^{(Ew)_i/h} F(s)\,ds .
+\]
+For either fitted law with positive slope this functional is coercive and strictly convex
+because $M$ is positive definite. The time step thus has a unique solution.
+
+We compute the error on the $N-1$ interior profiles following the initial measurement,
+\[
+ \operatorname{RMSE}=\left(\frac{\sum_{n=1}^{N-1}\sum_{i\in I}
+    (\hat u_i(t_n)-u_i(t_n))^2}{(N-1)|I|}\right)^{1/2}.
+\]
+This gives 1,602, 2,958 and 13,495 scored readings on aluminum, brass and copper.
+\clearpage
+\subsection{Interior temperature errors}\label{sec:errors}
+
+\showplot[.91]{temperature}{Aluminum. (A) Laws fitted at 26 V, with the observed gradient
+range shaded. (B) Measured and reconstructed temperatures at channel 4 at 28 V.
+(C) All eight measured traces at 28 V. (D) Network solution minus linear solution.
+The difference vanishes at both boundaries and reaches $0.135\temp$ in absolute value.}{fig:aluminum}
+
+\begin{tbl}{Interior temperature RMSE in $^\circ$C. Endpoint interpolation joins the
+two measured boundary values at each time. The remaining rows use linear transport
+except for the final two network fits. On brass, weak GLS gave
+$\hat\alpha=-0.0093\diffunit$, so we omitted the backward heat solve.}{tab:rods}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Estimator & Aluminum & Brass & Copper\\
+\midrule
+\inputrows tables/rods.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+On aluminum, applying $P$ and $G$ to the linear fit reduced RMSE from $1.8863$ to
+$0.2278\temp$ (Table~\ref{tab:rods}). With this loss, the network
+reduced RMSE by a further $0.0173\temp$ (Figure~\ref{fig:aluminum}).
+The same replacement increased RMSE by $0.0122\temp$ on brass and $0.2916\temp$
+on copper. Endpoint interpolation gave the lowest error on copper. The fan acts
+beyond the last sensor~\cite{cu}, so the prescribed boundary data already capture
+part of the change in conditions.
+
+Halving the time step changed each RMSE by less than $0.00073\temp$.
+Rescaling the initial weights to $(ka,b/k)$ for $k=0.5$ or $2$ preserved the model
+ordering on each rod. On copper the network errors were $2.597$ and $1.707\temp$
+for 60 and 240 s windows, a larger variation than that due to initialization.
+Using a common output scale of $50\diffunit$ changed each primary network RMSE
+by less than $0.0033\temp$.
+\clearpage
+\subsection{Diffusivity estimates and reversal of the two runs}
+
+\begin{tbl}{Estimates in the original direction and RMSE after refitting with the runs
+exchanged. Diffusivities and $F_\theta'(0)$ are in $\mathrm{mm^2\,s^{-1}}$.
+The column labeled \emph{Outside} gives the percentage of test gradients beyond
+the calibration range. Both fits use $P$ and $G$.}{tab:materials}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+&\multicolumn{4}{c}{Original direction}&\multicolumn{2}{c}{Reverse RMSE ($^\circ$C)}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+Material & $\alpha_{\rm ref}$ & $\hat\alpha$ & $F_\theta'(0)$ & Outside (\%) & Linear & Network\\
+\midrule
+\inputrows tables/materials.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+Exchanging the two aluminum runs changed $\hat\alpha$ from $80.45$ to
+$19.15\diffunit$, whereas the two RMSEs differed by only $0.0025\temp$
+(Table~\ref{tab:materials}). Each error refers to a different target field.
+The records provide no independent estimate of the specimen diffusivity.
+The reference values depend on material composition.
+
+\showplot{transfer}{Interior temperature errors for the original and reversed pairs of
+experiments on a logarithmic scale. Among the three methods shown, the network
+had the lowest error on aluminum in the original direction and on copper in the
+reverse direction.}{fig:reverse}
+
+On copper, the network gave an RMSE of $1.7600\temp$ when predicting the ventilated
+run and $0.2124\temp$ when predicting the insulated run (Figure~\ref{fig:reverse}).
+The original fitted slope at zero was $998.96\diffunit$, over eight times the reference
+diffusivity. Equation~\eqref{eq:network} gives smaller slopes away from zero.
+On brass, two thirds of the measured test gradients lay outside the calibration range.
+We computed the fractions in Table~\ref{tab:materials} only after reconstructing the
+temperature fields.
+
+\section{Discussion}
+
+For a linear library, projecting out one time direction makes the fitted equation
+invariant to constant channel offsets. Its prediction inherits this property when
+the new initial data, boundary values and forcing are fixed. The same projection
+can discard information about the transient. Removing a second direction to allow
+for drift increased prediction error on records with independent noise alone.
+
+On a coarse grid, a fitted coefficient can partly compensate for spatial discretization.
+The gap between solutions obtained with fitted and generating coefficients decreased
+under refinement. Accurate temperatures alone provide limited evidence for an accurate
+material constant.
+
+On aluminum, residual weighting accounted for most of the error reduction. The smaller
+gain from the network reversed when we exchanged the runs. We chose the loss after
+inspecting the aluminum records. There was one pair of runs per material, and reversal
+provides no independent replication. Identifying individual offsets or the causal effect
+of heater voltage or ventilation would require independent calibrations or additional
+controlled experiments.
+\clearpage
+\appendix
+\section{Weak SINDy on two reference oscillators}\label{sec:replication}
+
+We implement the two noise-free oscillator tests of Messenger and
+Bortz~\cite[Sec.~3.1, Tables 1--2]{weak}. Both have $\dot q=v$.
+The Duffing oscillator satisfies $\dot v=-0.2q-0.2v-\beta q^3$ with
+$(q_0,v_0)=(0,2)$ and 3,001 observations at intervals of $0.01$.
+The undamped pendulum satisfies $\dot v=-\sin q$ with $v_0=0$ and 501
+observations at intervals of $0.1$. The example in Section~\ref{sec:local} includes damping.
+
+The library consists of 21 monomials of total degree at most five and the sine and
+cosine of $q,2q,v,2v$. We take the first 29 windows with lengths and strides of
+$(121,99)$ samples for Duffing and $(21,16)$ for the pendulum. For $p=1,\ldots,16$
+we use trapezoidal quadrature, which halves the endpoint derivative weights at $p=1$.
+We apply a threshold of $10^{-3}$ and add $\gamma^2\norm{w}^2$ to the unnormalized
+whitened loss, with $\gamma=0$ for Duffing and $10^{-8}$ for the pendulum.
+We replace MATLAB \texttt{ode45} with SciPy RK45 at absolute and relative tolerances
+of $10^{-10}$. A second integration uses DOP853 with absolute tolerance $10^{-14}$
+and relative tolerance $10^{-12}$.
+
+\begin{tbl}{Oscillator fits at $p=16$. Rank at relative tolerance $10^{-10}$ and exact
+support refer to RK45. The last two columns report relative Frobenius errors in the
+coefficient matrix. The pooled fits combine four pendulum amplitudes.}{tab:replication}
+\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}llrcrr@{}}
+\toprule
+System & $\beta$ or $q_0$ & Rank & Exact & RK45 & DOP853\\
+\midrule
+\inputrows tables/reference.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+We recovered the support for all four Duffing settings and for the pendulum only at
+$q_0=15\pi/16$ (Table~\ref{tab:replication}). The conserved energy $v^2/2-\cos q$
+makes the ideal library linearly dependent along one orbit. This alone does not
+explain the discrepancy with the published small-angle result. Pooling orbits recovered
+the sine term with 29 rows, allocated $8,7,7,7$ in order of increasing amplitude.
+
+\section{Euler mass balance on a numerical field}\label{sec:well}
+
+For project~11 we discretize the Euler mass equation on a $64\times64$ field from
+The Well~\cite{well}. We fit 7,200 interior samples at $t=0.015,0.030$ and test on
+3,600 at $t=0.120$. Figure~\ref{fig:well} compares a time difference of density with
+local estimates computed from the state at the test time.
+
+\showplot[.86]{well}{Density derivatives on a common inverse hyperbolic sine scale.
+The conservative difference $-\nabla\cdot(\rho v)$ has 54.45\% relative error.
+The expanded form $-v\cdot\nabla\rho-\rho\nabla\cdot v$ gives 79.43\% and STLSQ
+gives 72.20\%. On this grid the discrete derivatives do not satisfy the product rule.}{fig:well}
+\clearpage
+\section{Catalogue of local equations}\label{sec:catalogue}
+
+\begin{tbl}{Exact support counts for ten trials per equation (repetition $\to$ deletion).
+Each model name links to the source revision. The library has $p$ terms. Coverage gives
+the number of distinct active terms deleted at least once divided by the total number of active terms.}{tab:catalogue}
+\fontsize{9}{10.1}\selectfont\setlength{\tabcolsep}{3.1pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrcrrr@{}}
+\toprule
+Project author & Local equation or relation & $p$ & Coverage & Ridge & Lasso & STLSQ\\
+\midrule
+\inputrows tables/catalog.tex
+\bottomrule
+\end{tabular*}
+\end{tbl}
+
+The interventions covered 87 of 108 active equation--term pairs (Table~\ref{tab:catalogue}).
+Several responses come from the same model or source file. We therefore make no
+independence assumption across the 44 equations. The file \texttt{results/catalog.csv}
+lists the formula, assumptions, features, source URL and trial summaries for each row.
+\clearpage
+\section*{Reproducibility}
+\addcontentsline{toc}{section}{Reproducibility}
+The accompanying archive contains the sensor records, a subsample of The Well,
+checksums and individual trial results. The notebook \texttt{study.ipynb} reconstructs
+the figures, refits the aluminum models and verifies the identities on individual records.
+The Python modules regenerate the simulations and numerical tables.
+The file \texttt{docs/protocol.md} specifies the seeds, threshold grids, solvers and
+source revisions. The disclosure in \texttt{docs/ai.md} describes AI assistance with
+the implementation, mathematical derivations, experimental design and writing.
+
+\begingroup\small
+\phantomsection\addcontentsline{toc}{section}{References}
+\begin{thebibliography}{17}
+\setlength{\itemsep}{4pt}
+\bibitem{sindy} S. L. Brunton, J. L. Proctor, J. N. Kutz.
+\doi{10.1073/pnas.1517384113}{Discovering governing equations from data by sparse identification of nonlinear dynamical systems}.
+\emph{Proceedings of the National Academy of Sciences} 113 (2016), 3932--3937.
+\bibitem{pde} S. H. Rudy, S. L. Brunton, J. L. Proctor, J. N. Kutz.
+\doi{10.1126/sciadv.1602614}{Data-driven discovery of partial differential equations}.
+\emph{Science Advances} 3 (2017), e1602614.
+\bibitem{weak} D. A. Messenger, D. M. Bortz.
+\doi{10.1137/20M1343166}{Weak SINDy: Galerkin-based data-driven model selection}.
+\emph{Multiscale Modeling \& Simulation} 19 (2021), 1474--1497.
+\href{https://pmc.ncbi.nlm.nih.gov/articles/PMC10795802/}{Full text with benchmark tables}.
+\bibitem{weakpde} D. A. Messenger, D. M. Bortz.
+\doi{10.1016/j.jcp.2021.110525}{Weak SINDy for partial differential equations}.
+\emph{Journal of Computational Physics} 443 (2021), 110525.
+\bibitem{strang} G. Strang.
+\href{https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-16-projection-matrices-and-least-squares/}{Projection matrices and least squares}.
+MIT 18.06, Lecture 16 (2010).
+\href{https://ocw.mit.edu/courses/18-085-computational-science-and-engineering-i-fall-2008/resources/lecture-18-finite-elements-in-1d-part-2/}{Finite elements in 1D, part 2}.
+MIT 18.085, Lecture 18 (2008).
+\bibitem{ridge} A. E. Hoerl, R. W. Kennard.
+\doi{10.1080/00401706.1970.10488634}{Ridge regression: biased estimation for nonorthogonal problems}.
+\emph{Technometrics} 12 (1970), 55--67.
+\bibitem{lasso} R. Tibshirani.
+\doi{10.1111/j.2517-6161.1996.tb02080.x}{Regression shrinkage and selection via the lasso}.
+\emph{Journal of the Royal Statistical Society B} 58 (1996), 267--288.
+\bibitem{sg} A. Savitzky, M. J. E. Golay.
+\doi{10.1021/ac60214a047}{Smoothing and differentiation of data by simplified least squares procedures}.
+\emph{Analytical Chemistry} 36 (1964), 1627--1639.
+\bibitem{ma} P. Ma, P. Y. Chen, B. Deng, J. B. Tenenbaum, T. Du, C. Gan, W. Matusik.
+\href{https://proceedings.mlr.press/v202/ma23a.html}{Learning neural constitutive laws from motion observations for generalizable PDE dynamics}.
+\emph{Proceedings of the 40th International Conference on Machine Learning} 202 (2023), 23279--23300.
+\bibitem{fwl} R. Frisch, F. V. Waugh.
+\doi{10.2307/1907330}{Partial time regressions as compared with individual trends}.
+\emph{Econometrica} 1 (1933), 387--401.
+\bibitem{katrutsa} A. M. Katrutsa, V. V. Strijov.
+\doi{10.1016/j.chemolab.2015.01.018}{Stresstest procedure for feature selection algorithms}.
+\emph{Chemometrics and Intelligent Laboratory Systems} 142 (2015), 172--183.
+\bibitem{pearl} J. Pearl.
+\href{https://proceedings.mlr.press/r0/pearl95a.html}{A causal calculus for statistical research}.
+\emph{Pre-proceedings of the Fifth International Workshop on Artificial Intelligence and Statistics},
+PMLR R0 (1995), 430--449.
+\bibitem{wendy} D. M. Bortz, D. A. Messenger, V. Dukic.
+\doi{10.1007/s11538-023-01208-6}{Direct estimation of parameters in ODE models using WENDy: weak-form estimation of nonlinear dynamics}.
+\emph{Bulletin of Mathematical Biology} 85 (2023), 110.
+\bibitem{asen} T. Sawaqed, B. Comer, J. Colgrove, G. Dobbie.
+\href{https://github.com/TariqSawaqed1/Heat-Conduction-Aerospace-Lab/tree/aba5a8c3c1d52fb879710cdddcfb23d29b079f03}{Heat conduction in a metal rod}.
+ASEN 3802, Lab 2, revision \texttt{aba5a8c}. Thermocouple recordings and material parameters.
+\bibitem{cu} V. Ballenegger.
+\href{https://perso.utinam.cnrs.fr/~ballenegger/Docs/NumProj_Heat_diffusion.pdf}{Heat diffusion in homogeneous and inhomogeneous media}.
+Universit\'e de Franche-Comt\'e, 2019--2020.
+\href{https://perso.utinam.cnrs.fr/~ballenegger/Docs/Experimental_data.zip}{Thermocouple records}.
+\bibitem{beck} F. Beckstein.
+\href{https://analyzing-testing.netzsch.com/_Resources/Persistent/5/8/f/c/58fc80fbc5124b199029f168c1cee66cc1c8a968/AN\%20267_Thermal\%20Diffusivity\%20of\%20Metals.pdf}{Thermal diffusivity of metals as a function of grain size}.
+NETZSCH Application Note 267, p.~2.
+\bibitem{well} R. Ohana et al.
+\href{https://polymathic-ai.org/the_well/datasets/euler_multi_quadrants_openBC/}{The Well. Euler Multi-quadrants, open boundary conditions}.
+Polymathic AI (2024). Numerical data, revision \texttt{84e3eb6}.
+\end{thebibliography}
+\endgroup
+\end{document}

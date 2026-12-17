@@ -1,0 +1,70 @@
+% One-page companion to the article. All temperatures come from the same fits.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=21mm,top=19mm,bottom=19mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,libertinus,libertinust1math,microtype,graphicx,booktabs,xcolor}
+\usepackage[unicode,colorlinks,urlcolor=teal,bookmarks=false]{hyperref}
+\hypersetup{pdftitle={Identifying a heat equation from thermocouples},pdfauthor={D. Vasilenko}}
+\definecolor{ink}{HTML}{182F40}
+\definecolor{teal}{HTML}{11605F}
+\makeatletter\let\inputrows\@@input\makeatother
+\newcommand{\topic}[1]{\par\medskip{\large\bfseries\color{teal}#1\par}\vspace{1pt}}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\begin{document}
+{\small\color{teal}\sffamily COMPUTATIONAL EXPERIMENT\hfill D. VASILENKO\par}
+\vspace{1pt}
+{\fontsize{21}{24}\selectfont\bfseries\color{ink}Identifying a heat equation from thermocouples\par}
+\vspace{3pt}
+A thermocouple that reads 0.2 K high changes the spatial curvature estimate at that sensor
+by $-0.4/h^2$ for spacing $h$ in metres. Its time derivative stays unchanged.
+We test how this asymmetry affects the inferred equation and the temperature field it predicts.
+
+\topic{A regression from the Galerkin equations}
+For $T_t=\partial_x F(T_x)$, interpolate adjacent readings $u_i$ linearly in space.
+Testing with the piecewise linear hat at interior node $i$ and integrating by parts gives
+\[
+  \frac{\dot u_{i-1}+4\dot u_i+\dot u_{i+1}}6
+  =\frac{F(g_i)-F(g_{i-1})}{h},\qquad
+  g_i=\frac{u_{i+1}-u_i}{h}.
+\]
+For $F(g)=\alpha g$ the only coefficient is the diffusivity $\alpha$.
+We fit integrated balances by generalized least squares (GLS).
+Let $V$ be the weighted time integration matrix.
+A constant offset in any channel changes every linear temperature feature by a multiple
+of $d=V\mathbf1$ at each node. The projector $P=I-dd^\top/(d^\top d)$ removes those
+multiples before fitting. With equal test masses, this subtracts the mean over time.
+
+\topic{Four analytic equations, eight sensors}
+We vary loss and forcing, fit on one trajectory and solve for new initial data and forcing.
+Noise and offset scales are relative to the field RMS. Independent noise stays at 1\%.
+\par\smallskip
+\begin{center}
+\includegraphics[width=.90\linewidth]{../figures/highlights.pdf}
+\end{center}
+At 5\% offsets, projection raises the exact support count from 106 to 256 and reduces
+median error from 19.06\% to 2.26\%. Without offsets, error rises from 1.97\% to 2.26\%.
+
+\topic{A two-layer alternative on three rods}
+We replace $F$ by a bias-free $1\to4\to1$ network with tanh activation and positive weights.
+The spatial basis, loss and solver remain fixed. Only the initial profile and both endpoint
+histories enter the second solve. Interior RMSE is in $^\circ$C.
+\par\medskip
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+Material & Calibration to test & Interpolation & Linear & Network\\
+\midrule
+\inputrows tables/brief.tex
+\bottomrule
+\end{tabular*}
+
+\smallskip
+The network improves the aluminum prediction but increases the errors on brass and copper.
+Each material supplies one pair of runs. The invariance proof covers the linear features only.
+
+\vfill
+\noindent{\color{ink!30}\rule{\linewidth}{.4pt}}\par
+{\small\color{ink}\href{https://doi.org/10.1137/20M1343166}{Messenger \& Bortz, Weak SINDy (2021)}
+\hfill \textit{Recovering heat equations from sensors with unknown offsets}.}
+\end{document}

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use these experiments, please cite this repository and the original data sources listed in docs/protocol.md."
+type: software
+title: "Recovering heat equations from sensors with unknown offsets"
+authors:
+  - family-names: Vasilenko
+    given-names: "D."
+repository-code: "https://github.com/Dimundel/galerkin-regression"
+keywords:
+  - Galerkin method
+  - heat equation
+  - system identification
+  - sparse regression
+  - sensor calibration
