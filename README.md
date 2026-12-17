@@ -2,9 +2,11 @@
 
 [**Paper**](paper/article.pdf) · [One-page summary](paper/brief.pdf) · [Three slides](paper/slides.pdf) · [Executed notebook](study.ipynb) · [Guide to the figures and tables](docs/figures.md)
 
-A thermocouple that always reads 0.2 °C too high still measures temperature changes correctly. It also makes the rod look warmer at that location than its neighbors would suggest. In the aluminum record, adding this offset to the fourth sensor reverses the estimated curvature at 560 s, from **+1,860 to −620 K/m²**. The inferred heat equation depends on both measurements.
+A thermocouple that always reads 0.2 °C too high still measures temperature changes correctly. It also makes the rod look warmer at that location than its neighbors would suggest. In the aluminum record, adding this offset to the fourth sensor reverses the estimated curvature at 560 s, from **+1,860 to −620 K/m²**. A fit of $T_t=\alpha T_{xx}$ uses both the time derivative and the curvature to estimate the diffusivity $\alpha$.
 
 We derive a regression from the Galerkin equations and remove the contribution of constant sensor offsets before fitting. We test the correction on four heat equations with known solutions, then compare linear diffusion with a two-layer neural network on three metal rods.
+
+**Try it offline.** Download [sensor-offset.html](docs/sensor-offset.html) with the GitHub download button and open it in a browser. Move the CH4 offset to +0.15 °C to make the three readings collinear. The example uses two rows of the [recording](data/al26.csv) and needs no installation.
 
 ## What the offset correction changes
 

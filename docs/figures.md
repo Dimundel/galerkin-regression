@@ -58,7 +58,9 @@ x_3=\frac{14.5-2(15.0)+15.8}{0.0127^2}
 \approx 1860\;\mathrm{K/m^2}.
 $$
 
-Increasing only the middle reading by 0.2 °C gives $-620$ K/m². A single snapshot supplies $x_3$. To obtain the response we integrate the left side over time against a test function that vanishes at both ends of a window and move the time derivative onto that function. Stacking the resulting balances gives a least-squares problem for $\alpha$. [Weak operators](../research/weak.py) · [Derivation](../paper/article.pdf#page=4)
+Increasing only the middle reading by 0.2 °C gives $-620$ K/m². In the [interactive example](sensor-offset.html), the same shift applies at 560 and 570 s. It cancels when we subtract the two curvatures.
+
+A single snapshot supplies $x_3$. To obtain the response we integrate the left side over time against a test function that vanishes at both ends of a window and move the time derivative onto that function. Stacking the resulting balances gives a least-squares problem for $\alpha$. [Weak operators](../research/weak.py) · [Derivation](../paper/article.pdf#page=4)
 
 ## Sensor offsets
 

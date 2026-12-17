@@ -93,6 +93,21 @@ def check_rods():
                     assert_allclose(value, expected[key], rtol=1e-12)
 
 
+def check_offset_example():
+    """Compare the two offline profiles with CH3–CH5 in the calibration file."""
+    source = (ROOT / "docs" / "sensor-offset.html").read_text(encoding="utf-8")
+    match = re.search(r'<script id="measurements" type="application/json">(.*?)</script>',
+                      source, flags=re.S)
+    require(match is not None, "Missing offset example measurements")
+    sample = json.loads(match.group(1))
+    pair = heat.PAIRS[0]
+    time, temperatures = heat.load(pair.train)
+    require(sample["h"] == pair.h, "Unexpected sensor spacing")
+    require(sample["time"] == [560, 570], "Unexpected times in the offset example")
+    selected = np.isin(time, sample["time"])
+    assert_allclose(sample["temperatures"], temperatures[selected, 2:5], rtol=0, atol=0)
+
+
 def check_links(markdown, directory):
     for target in re.findall(r"\]\(([^)]+)\)", markdown):
         link = urlsplit(target)
@@ -154,6 +169,7 @@ def main():
     require(not changed, f"Recompute the cached results. Changed files: {changed}")
     links = check_trials()
     check_rods()
+    check_offset_example()
     cells, plots = check_notebook()
     check_paper(links)
     print(f"Checked the trial summaries, sensor predictions, {cells} executed cells, "
